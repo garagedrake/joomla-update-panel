@@ -4,106 +4,139 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>Joomla Update Panel – Lokal uppdateringsöversikt</title>
+  <script>
+    try {
+      const savedScheme = localStorage.getItem("color-scheme");
+      if (savedScheme === "light" || savedScheme === "dark") {
+        document.querySelector('meta[name="color-scheme"]').content = savedScheme;
+      }
+    } catch {}
+  </script>
+  <title>Joomla Update Panel</title>
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-  <div class="page">
-    <header class="topbar">
-      <div class="brand">
-        <div class="brand-mark" aria-hidden="true">J6</div>
-        <div>
-          <h1>Joomla Update Panel</h1>
-          <p class="subtitle">Lokal uppdateringsöversikt för Joomla 6</p>
-        </div>
+  <header class="app-header">
+    <div class="header-inner">
+      <div class="header-title">
+        <h1>Joomla Update Panel</h1>
+        <span class="version-tag" id="app-version"></span>
+        <span class="header-meta" id="header-meta">Lokal driftpanel</span>
       </div>
 
-      <div class="topbar-actions">
-        <button type="button" class="btn btn-ghost" id="btn-demo-toggle">
-          Ladda demo-data
+      <nav class="header-actions" aria-label="Huvudåtgärder">
+        <button type="button" class="btn btn-text btn-theme" id="btn-theme-toggle">
+          <span class="theme-opt theme-opt-to-dark">
+            <svg class="theme-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M13.2 9.9A5.5 5.5 0 0 1 6.1 2.8a5.8 5.8 0 1 0 7.1 7.1Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
+            </svg>
+            <span>Mörkt tema</span>
+          </span>
+          <span class="theme-opt theme-opt-to-light">
+            <svg class="theme-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <circle cx="8" cy="8" r="3.1" stroke="currentColor" stroke-width="1.4"/>
+              <path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+            </svg>
+            <span>Ljust tema</span>
+          </span>
         </button>
-        <a class="btn btn-ghost" href="/api/plugin-zip" download="plg_ajax_updatepanel.zip">
-          Ladda ner Joomla-plugin (.zip)
-        </a>
-        <button type="button" class="btn btn-secondary" id="btn-add-site">
-          + Lägg till sajt
-        </button>
+        <button type="button" class="btn btn-text" id="btn-open-guide">Installationsguide</button>
+        <a class="btn btn-text" href="/api/plugin-zip" download="plg_ajax_updatepanel.zip">Plugin (.zip)</a>
+        <button type="button" class="btn btn-text" id="btn-demo-toggle">Ladda demo</button>
+        <span class="divider" aria-hidden="true"></span>
+        <button type="button" class="btn btn-secondary" id="btn-add-site">Lägg till sajt</button>
         <button type="button" class="btn btn-primary" id="btn-check-all">
           <span class="btn-label">Kontrollera alla</span>
         </button>
-      </div>
-    </header>
+      </nav>
+    </div>
+  </header>
 
-    <section class="summary-grid" aria-label="Sammanfattning">
-      <div class="stat-card">
-        <span class="stat-label">Sajter</span>
-        <strong class="stat-value" id="stat-total">0</strong>
+  <div class="workspace">
+    <!-- Security alert strip: only shown when Critical (4) or High (3) updates exist -->
+    <div id="security-alert" class="security-alert" role="alert" hidden>
+      <div class="security-alert-text">
+        <strong id="security-alert-title"></strong>
+        <span id="security-alert-detail"></span>
       </div>
-      <div class="stat-card stat-updates">
-        <span class="stat-label">Har uppdateringar</span>
-        <strong class="stat-value" id="stat-updates">0</strong>
+      <button type="button" class="btn btn-sm btn-alert" id="btn-filter-security">Visa säkerhetsuppdateringar</button>
+    </div>
+
+    <!-- Operational filter tabs + search + sort (single hairline bar, no card bloat) -->
+    <section class="control-bar" aria-label="Filtrering och sortering">
+      <div class="filter-tabs" role="tablist" aria-label="Filtrera sajter">
+        <button type="button" role="tab" aria-selected="true" class="tab is-active" data-filter="all">
+          Alla <span class="tab-count" id="count-all">0</span>
+        </button>
+        <button type="button" role="tab" aria-selected="false" class="tab tab-critical" data-filter="security">
+          Säkerhet <span class="tab-count" id="count-security">0</span>
+        </button>
+        <button type="button" role="tab" aria-selected="false" class="tab" data-filter="updates">
+          Uppdateringar <span class="tab-count" id="count-updates">0</span>
+        </button>
+        <button type="button" role="tab" aria-selected="false" class="tab" data-filter="error">
+          Fel <span class="tab-count" id="count-error">0</span>
+        </button>
+        <button type="button" role="tab" aria-selected="false" class="tab" data-filter="ok">
+          Uppdaterade <span class="tab-count" id="count-ok">0</span>
+        </button>
       </div>
-      <div class="stat-card stat-ok">
-        <span class="stat-label">Uppdaterade</span>
-        <strong class="stat-value" id="stat-ok">0</strong>
-      </div>
-      <div class="stat-card stat-error">
-        <span class="stat-label">Fel / ej nåbara</span>
-        <strong class="stat-value" id="stat-error">0</strong>
+
+      <div class="control-right">
+        <label class="control-field">
+          <span class="sr-only">Sortera lista</span>
+          <select id="sort-select" aria-label="Sortera sajter">
+            <option value="priority">Sortera: Allvarligast först</option>
+            <option value="updates">Sortera: Flest uppdateringar</option>
+            <option value="name">Sortera: Namn (A–Ö)</option>
+          </select>
+        </label>
+
+        <label class="control-field">
+          <span class="sr-only">Sök sajt eller tillägg</span>
+          <input type="search" id="search-input" placeholder="Filtrera sajt, domän eller tillägg…">
+        </label>
       </div>
     </section>
 
-    <details class="setup-guide">
-      <summary>Så kopplar du en ny Joomla 6-sajt (tar 30 sekunder)</summary>
-      <ol>
-        <li>Klicka på <strong>Ladda ner Joomla-plugin (.zip)</strong> ovan (eller hämta <code>plg_ajax_updatepanel.zip</code> från GitHub Releases).</li>
-        <li>Logga in i Joomla 6-sajtens admin → <strong>System → Install → Extensions</strong> och ladda upp ZIP-filen.</li>
-        <li>Gå till <strong>System → Manage → Plugins</strong>, sök på <code>Update Panel</code>, öppna pluginen, sätt status till <strong>Enabled</strong> och klistra in din hemliga nyckel (och ev. tillåtna IP-adresser). Spara.</li>
-        <li>Klicka på <strong>+ Lägg till sajt</strong> här i panelen och klistra in webbadressen och samma nyckel. Klart! Framtida versioner av pluginen kan uppdateras direkt inne i Joomla.</li>
-      </ol>
-    </details>
-
-    <section class="toolbar" aria-label="Filter och sök">
-      <div class="filter-group" role="group" aria-label="Filtrera status">
-        <button type="button" class="chip is-active" data-filter="all">Alla</button>
-        <button type="button" class="chip" data-filter="updates">Har uppdateringar</button>
-        <button type="button" class="chip" data-filter="ok">Uppdaterade</button>
-        <button type="button" class="chip" data-filter="error">Fel</button>
-      </div>
-
-      <label class="search-field">
-        <span class="sr-only">Sök sajt eller tillägg</span>
-        <input type="search" id="search-input" placeholder="Sök sajt eller tillägg…">
-      </label>
-    </section>
-
-    <div id="status-banner" class="banner" role="status" aria-live="polite" hidden></div>
+    <div id="status-banner" class="status-line" role="status" aria-live="polite" hidden></div>
 
     <main>
       <div id="empty-state" class="empty-state" hidden>
-        <h2>Inga sajter tillagda ännu</h2>
-        <p>Lägg till din första Joomla 6-sajt, eller ladda in demo-data för att testa panelen utan att installera pluginen först.</p>
+        <h2>Inga sajter registrerade</h2>
+        <p>Lägg till din första Joomla 6-sajt, eller ladda demo-data för att testa gränssnittet och säkerhetsnivåerna lokalt.</p>
         <div class="empty-actions">
-          <button type="button" class="btn btn-primary" id="btn-empty-add">+ Lägg till första sajten</button>
-          <button type="button" class="btn btn-secondary" id="btn-empty-demo">Fyll med demo-data</button>
+          <button type="button" class="btn btn-primary" id="btn-empty-add">Lägg till sajt</button>
+          <button type="button" class="btn btn-secondary" id="btn-empty-demo">Ladda demo-data</button>
+          <button type="button" class="btn btn-text" id="btn-empty-guide">Visa installationsguide</button>
         </div>
       </div>
 
       <div tabindex="0" role="region" aria-labelledby="sites-table-caption" class="table-wrapper" id="table-wrapper" hidden>
-        <table class="sites-table">
-          <caption id="sites-table-caption" class="sr-only">Lista över övervakade Joomla 6-sajter och väntande uppdateringar</caption>
+        <table class="ops-table">
+          <caption id="sites-table-caption" class="sr-only">Joomla 6-sajter med status, säkerhetsnivå och väntande uppdateringar</caption>
           <thead>
             <tr>
-              <th scope="col">Sajt</th>
-              <th scope="col">Joomla</th>
-              <th scope="col">Väntande uppdateringar</th>
-              <th scope="col">Direktlänkar</th>
-              <th scope="col">Åtgärder</th>
+              <th scope="col" class="col-severity">Nivå</th>
+              <th scope="col" class="col-site">Sajt</th>
+              <th scope="col" class="col-core">Joomla</th>
+              <th scope="col" class="col-updates">Väntande uppdateringar</th>
+              <th scope="col" class="col-links">Direktlänkar</th>
+              <th scope="col" class="col-actions">Åtgärder</th>
             </tr>
           </thead>
           <tbody id="sites-tbody"></tbody>
         </table>
       </div>
+
+      <footer class="legend-bar" aria-label="Förklaring av säkerhetsnivåer">
+        <span class="legend-title">Säkerhetsnivåer (Joomla 6.1.4+):</span>
+        <span class="legend-item"><span class="sev sev-critical">Kritisk</span> Omedelbar åtgärd (nivå 4)</span>
+        <span class="legend-item"><span class="sev sev-high">Hög</span> Prioriterad säkerhetsrättelse (nivå 3)</span>
+        <span class="legend-item"><span class="sev sev-moderate">Medel</span> Säkerhetsrättelse (nivå 2)</span>
+        <span class="legend-item"><span class="sev sev-low">Låg</span> Mindre säkerhetsförbättring (nivå 1)</span>
+        <span class="legend-item"><span class="sev sev-none">Normal</span> Underhåll / funktion</span>
+      </footer>
     </main>
   </div>
 
@@ -112,39 +145,39 @@
     <form id="site-form" method="dialog">
       <div class="modal-header">
         <h1 id="site-dialog-title">Lägg till sajt</h1>
-        <button type="button" class="icon-btn" id="btn-close-site-dialog" aria-label="Stäng">✕</button>
+        <button type="button" class="btn-close" id="btn-close-site-dialog" aria-label="Stäng">Stäng</button>
       </div>
 
       <div class="modal-body">
         <input type="hidden" id="field-id">
 
         <div class="field">
-          <label for="field-name">Namn på sajten</label>
+          <label for="field-name">Sajtnamn</label>
           <input type="text" id="field-name" name="name" required autofocus placeholder="t.ex. Kund AB">
         </div>
 
         <div class="field">
           <label for="field-url">Webbadress (URL)</label>
           <input type="url" id="field-url" name="url" required placeholder="https://exempel.se">
-          <small>Sajtens huvudadress, utan <code>/administrator</code>.</small>
+          <small>Sajtens huvudadress utan <code>/administrator</code>.</small>
         </div>
 
         <div class="field">
           <label for="field-key">Hemlig nyckel</label>
           <div class="input-row">
-            <input type="text" id="field-key" name="key" required autocomplete="off" placeholder="Samma nyckel som i Joomla-pluginen">
-            <button type="button" class="btn btn-ghost btn-sm" id="btn-gen-key">Slumpa</button>
-            <button type="button" class="btn btn-ghost btn-sm" id="btn-copy-key">Kopiera</button>
+            <input type="text" id="field-key" name="key" required autocomplete="off" class="mono" placeholder="Samma nyckel som i Joomla-pluginen">
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-gen-key">Slumpa</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-copy-key">Kopiera</button>
           </div>
           <small id="copy-feedback">Klistra in samma nyckel i pluginen <em>Ajax - Update Panel</em> i Joomla.</small>
         </div>
 
         <details class="advanced-field">
-          <summary>Avancerat (valfritt)</summary>
+          <summary>Avancerat</summary>
           <div class="field">
             <label for="field-admin-path">Admin-sökväg</label>
-            <input type="text" id="field-admin-path" name="admin_path" value="administrator" placeholder="administrator">
-            <small>Ändra bara om sajten inte använder standardadressen <code>/administrator</code>.</small>
+            <input type="text" id="field-admin-path" name="admin_path" value="administrator" class="mono" placeholder="administrator">
+            <small>Ändra endast om sajten inte använder standardadressen <code>/administrator</code>.</small>
           </div>
         </details>
 
@@ -152,8 +185,33 @@
       </div>
 
       <div class="modal-footer">
-        <button type="button" class="btn btn-ghost" id="btn-cancel-site">Avbryt</button>
+        <button type="button" class="btn btn-secondary" id="btn-cancel-site">Avbryt</button>
         <button type="submit" class="btn btn-primary" id="btn-save-site">Spara sajt</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Modal: Installationsguide -->
+  <dialog id="guide-dialog" class="modal" aria-labelledby="guide-dialog-title" closedby="any">
+    <form method="dialog">
+      <div class="modal-header">
+        <h1 id="guide-dialog-title">Koppla en Joomla 6-sajt</h1>
+        <button value="close" class="btn-close" aria-label="Stäng">Stäng</button>
+      </div>
+      <div class="modal-body guide-body">
+        <ol class="guide-steps">
+          <li>Ladda ner <code>plg_ajax_updatepanel.zip</code> via länken <strong>Plugin (.zip)</strong> i toppmenyn (eller från GitHub Releases).</li>
+          <li>Öppna sajtens Joomla-admin, gå till <strong>System → Install → Extensions</strong> och ladda upp ZIP-filen.</li>
+          <li>Gå till <strong>System → Manage → Plugins</strong>, sök efter <code>Update Panel</code>, aktivera pluginen (<strong>Enabled</strong>) och klistra in din hemliga nyckel. Fyll vid behov i <strong>Tillåtna IP-adresser</strong>. Spara.</li>
+          <li>Klicka på <strong>Lägg till sajt</strong> i den här panelen, ange sajtens adress och samma nyckel.</li>
+        </ol>
+        <p class="guide-note">
+          Pluginen är helt skrivskyddad och innehåller Joomlas inbyggda uppdateringsserver. När nya versioner släpps dyker de upp direkt i sajtens vanliga tilläggsuppdateringar.
+        </p>
+      </div>
+      <div class="modal-footer">
+        <a class="btn btn-secondary" href="/api/plugin-zip" download="plg_ajax_updatepanel.zip">Ladda ner plugin (.zip)</a>
+        <button value="close" class="btn btn-primary" autofocus>Stäng</button>
       </div>
     </form>
   </dialog>
@@ -162,13 +220,13 @@
   <dialog id="delete-dialog" class="modal modal-sm" aria-labelledby="delete-dialog-title" closedby="any">
     <form method="dialog">
       <div class="modal-header">
-        <h1 id="delete-dialog-title">Ta bort sajt?</h1>
+        <h1 id="delete-dialog-title">Ta bort sajt</h1>
       </div>
       <div class="modal-body">
         <p id="delete-dialog-text">Vill du ta bort sajten ur din lokala lista? Själva webbplatsen påverkas inte.</p>
       </div>
       <div class="modal-footer">
-        <button value="cancel" class="btn btn-ghost" autofocus>Avbryt</button>
+        <button value="cancel" class="btn btn-secondary" autofocus>Avbryt</button>
         <button value="confirm" class="btn btn-danger">Ta bort</button>
       </div>
     </form>

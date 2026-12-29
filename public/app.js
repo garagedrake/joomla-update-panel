@@ -1,8 +1,17 @@
 (() => {
   "use strict";
 
+  const SEVERITY_META = {
+    4: { key: "critical", label: "Kritisk", cls: "sev-critical" },
+    3: { key: "high", label: "Hög", cls: "sev-high" },
+    2: { key: "moderate", label: "Medel", cls: "sev-moderate" },
+    1: { key: "low", label: "Låg", cls: "sev-low" },
+    0: { key: "none", label: "Normal", cls: "sev-none" },
+  };
+
   let sites = [];
   let activeFilter = "all";
+  let activeSort = "priority";
   let searchQuery = "";
   let checkingAll = false;
   const checkingIds = new Set();
@@ -10,17 +19,75 @@
 
   const $ = (id) => document.getElementById(id);
 
-  const elStatTotal = $("stat-total");
-  const elStatUpdates = $("stat-updates");
-  const elStatOk = $("stat-ok");
-  const elStatError = $("stat-error");
+  const elAppVersion = $("app-version");
+  const elHeaderMeta = $("header-meta");
+  const elSecurityAlert = $("security-alert");
+  const elSecurityAlertTitle = $("security-alert-title");
+  const elSecurityAlertDetail = $("security-alert-detail");
   const elBanner = $("status-banner");
   const elEmptyState = $("empty-state");
   const elTableWrapper = $("table-wrapper");
   const elTbody = $("sites-tbody");
   const elSearch = $("search-input");
+  const elSort = $("sort-select");
   const btnCheckAll = $("btn-check-all");
   const btnDemoToggle = $("btn-demo-toggle");
+  const btnThemeToggle = $("btn-theme-toggle");
+
+  const themeMeta = document.querySelector('meta[name="color-scheme"]');
+  const darkMedia = window.matchMedia("(prefers-color-scheme: dark)");
+
+  function getSystemScheme() {
+    return darkMedia.matches ? "dark" : "light";
+  }
+
+  function getStoredScheme() {
+    try {
+      const val = localStorage.getItem("color-scheme");
+      return val === "light" || val === "dark" ? val : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function applySchemeToMeta(scheme) {
+    if (themeMeta) {
+      themeMeta.content = scheme === "light" || scheme === "dark" ? scheme : "light dark";
+    }
+  }
+
+  function toggleTheme() {
+    const metaVal = themeMeta?.content;
+    const currentRendered =
+      getStoredScheme() ??
+      (metaVal === "light" || metaVal === "dark" ? metaVal : getSystemScheme());
+    const target = currentRendered === "dark" ? "light" : "dark";
+    const system = getSystemScheme();
+
+    if (target === system) {
+      try {
+        localStorage.removeItem("color-scheme");
+      } catch {}
+      applySchemeToMeta(null);
+    } else {
+      try {
+        localStorage.setItem("color-scheme", target);
+      } catch {}
+      applySchemeToMeta(target);
+    }
+  }
+
+  window.addEventListener("storage", (e) => {
+    if (e.key === "color-scheme") {
+      applySchemeToMeta(e.newValue === "light" || e.newValue === "dark" ? e.newValue : null);
+    }
+  });
+
+  const elCountAll = $("count-all");
+  const elCountSecurity = $("count-security");
+  const elCountUpdates = $("count-updates");
+  const elCountError = $("count-error");
+  const elCountOk = $("count-ok");
 
   const siteDialog = $("site-dialog");
   const siteDialogTitle = $("site-dialog-title");
@@ -33,6 +100,7 @@
   const formError = $("form-error");
   const copyFeedback = $("copy-feedback");
 
+  const guideDialog = $("guide-dialog");
   const deleteDialog = $("delete-dialog");
   const deleteDialogText = $("delete-dialog-text");
 
@@ -55,7 +123,7 @@
 
   function showBanner(text, type = "info") {
     elBanner.textContent = text;
-    elBanner.className = "banner" + (type === "error" ? " is-error" : type === "ok" ? " is-ok" : "");
+    elBanner.className = "status-line" + (type === "error" ? " is-error" : type === "ok" ? " is-ok" : "");
     elBanner.hidden = false;
   }
 
@@ -63,8 +131,17 @@
     elBanner.hidden = true;
   }
 
+  function escapeHtml(str) {
+    return String(str ?? "")
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;")
+      .replaceAll('"', "&quot;")
+      .replaceAll("'", "&#39;");
+  }
+
   function formatTime(iso) {
-    if (!iso) return "Ej kontrollerad";
+    if (!iso) return "ej kollad";
     try {
       const d = new Date(iso);
       return d.toLocaleString("sv-SE", {
@@ -78,13 +155,10 @@
     }
   }
 
-  function escapeHtml(str) {
-    return String(str ?? "")
-      .replaceAll("&", "&amp;")
-      .replaceAll("<", "&lt;")
-      .replaceAll(">", "&gt;")
-      .replaceAll('"', "&quot;")
-      .replaceAll("'", "&#39;");
+  function normalizeSec(val) {
+    const n = Number(val);
+    if (!Number.isFinite(n)) return 0;
+    return Math.max(0, Math.min(4, Math.trunc(n)));
   }
 
   function getSiteStatus(site) {
@@ -93,39 +167,165 @@
     return check.status || "error";
   }
 
+  function getSiteMaxSeverity(site) {
+    const check = site.last_check;
+    if (!check || check.status !== "updates") return 0;
+    if (typeof check.max_security_level === "number") {
+      return normalizeSec(check.max_security_level);
+    }
+    let max = check.core?.update_available ? normalizeSec(check.core.security_level) : 0;
+    for (const ext of check.extensions || []) {
+      const lvl = normalizeSec(ext.security_level);
+      if (lvl > max) max = lvl;
+    }
+    return max;
+  }
+
+  function getSiteUpdateItems(site) {
+    const check = site.last_check;
+    if (!check) return [];
+    const items = [];
+    if (check.core?.update_available) {
+      items.push({
+        isCore: true,
+        name: "Joomla-kärnan",
+        ver: `${check.core.current_version || "?"} → ${check.core.new_version || "?"}`,
+        infourl: check.core.infourl || null,
+        security_level: normalizeSec(check.core.security_level),
+      });
+    }
+    for (const ext of check.extensions || []) {
+      items.push({
+        isCore: false,
+        name: ext.name || ext.element || "Tillägg",
+        ver: `${ext.current_version || "?"} → ${ext.new_version || "?"}`,
+        infourl: ext.infourl || null,
+        security_level: normalizeSec(ext.security_level),
+      });
+    }
+    items.sort((a, b) => b.security_level - a.security_level || a.name.localeCompare(b.name, "sv"));
+    return items;
+  }
+
   function adminUrl(site, query = "") {
     const base = String(site.url || "").replace(/\/+$/, "");
     const path = String(site.admin_path || "administrator").replace(/^\/+|\/+$/g, "");
     return query ? `${base}/${path}/index.php?${query}` : `${base}/${path}/`;
   }
 
+  function renderSeverityTag(level) {
+    const meta = SEVERITY_META[normalizeSec(level)] || SEVERITY_META[0];
+    return `<span class="sev ${meta.cls}">${meta.label}</span>`;
+  }
+
+  function renderAutoUpdateState(check) {
+    if (!check || check.status === "error") return "";
+    const auto = check.auto_update;
+    if (!auto) {
+      return `<span class="auto-update-state is-unknown" title="Uppdatera pluginen på sajten för att läsa status för automatiska uppdateringar">Auto: –</span>`;
+    }
+    const state = auto.state || (auto.enabled === true ? "active" : auto.enabled === false ? "disabled" : "unknown");
+    if (state === "active") {
+      return `<span class="auto-update-state is-active" title="Automatiska kärnuppdateringar är aktiverade och registrerade i Joomla">Auto: På</span>`;
+    }
+    if (state === "pending") {
+      return `<span class="auto-update-state is-pending" title="Automatiska kärnuppdateringar är påslagna men väntar på registrering i Joomla">Auto: Väntar</span>`;
+    }
+    if (state === "blocked") {
+      return `<span class="auto-update-state is-blocked" title="Automatiska kärnuppdateringar är påslagna men kräver standardkanal (Default) och stabil nivå (Stable)">Auto: Spärrad</span>`;
+    }
+    if (state === "disabled") {
+      return `<span class="auto-update-state is-disabled" title="Automatiska kärnuppdateringar är avstängda i Joomla Update">Auto: Av</span>`;
+    }
+    return `<span class="auto-update-state is-unknown" title="Kunde inte läsa status för automatiska uppdateringar">Auto: ?</span>`;
+  }
+
+  function renderRowStatusBadge(site) {
+    const status = getSiteStatus(site);
+    if (status === "error") {
+      return `<span class="sev sev-err">Fel</span>`;
+    }
+    if (status === "ok") {
+      return `<span class="sev sev-ok">OK</span>`;
+    }
+    if (status === "updates") {
+      return renderSeverityTag(getSiteMaxSeverity(site));
+    }
+    return `<span class="sev sev-none">Ej kollad</span>`;
+  }
+
   function updateSummary() {
+    let securitySites = 0;
+    let criticalSites = 0;
+    let highSites = 0;
     let updatesCount = 0;
     let okCount = 0;
     let errorCount = 0;
+    let totalPending = 0;
 
     for (const s of sites) {
       const st = getSiteStatus(s);
-      if (st === "updates") updatesCount++;
-      else if (st === "ok") okCount++;
-      else if (st === "error") errorCount++;
+      const sev = getSiteMaxSeverity(s);
+      if (st === "updates") {
+        updatesCount++;
+        totalPending += getSiteUpdateItems(s).length;
+        if (sev >= 3) securitySites++;
+        if (sev === 4) criticalSites++;
+        if (sev === 3) highSites++;
+      } else if (st === "ok") {
+        okCount++;
+      } else if (st === "error") {
+        errorCount++;
+      }
     }
 
-    elStatTotal.textContent = String(sites.length);
-    elStatUpdates.textContent = String(updatesCount);
-    elStatOk.textContent = String(okCount);
-    elStatError.textContent = String(errorCount);
+    elCountAll.textContent = String(sites.length);
+    elCountSecurity.textContent = String(securitySites);
+    elCountUpdates.textContent = String(updatesCount);
+    elCountError.textContent = String(errorCount);
+    elCountOk.textContent = String(okCount);
+
+    const securityTab = document.querySelector('.tab[data-filter="security"]');
+    if (securityTab) {
+      securityTab.classList.toggle("has-items", securitySites > 0);
+    }
+
+    if (sites.length === 0) {
+      elHeaderMeta.textContent = "Inga sajter registrerade";
+    } else {
+      elHeaderMeta.textContent = `${sites.length} sajter · ${totalPending} väntande uppdateringar`;
+    }
+
+    if (securitySites > 0) {
+      const parts = [];
+      if (criticalSites > 0) parts.push(`${criticalSites} kritisk`);
+      if (highSites > 0) parts.push(`${highSites} hög`);
+      elSecurityAlertTitle.textContent = `Säkerhetsvarning (${parts.join(", ")})`;
+      elSecurityAlertDetail.textContent =
+        securitySites === 1
+          ? "1 sajt har en säkerhetsuppdatering som bör åtgärdas snarast."
+          : `${securitySites} sajter har säkerhetsuppdateringar med hög eller kritisk nivå.`;
+      elSecurityAlert.hidden = false;
+    } else {
+      elSecurityAlert.hidden = true;
+    }
+
     btnCheckAll.disabled = checkingAll || sites.length === 0;
 
     const hasDemo = sites.some((s) => s.demo);
-    btnDemoToggle.textContent = hasDemo ? "Rensa demo-data" : "Ladda demo-data";
+    btnDemoToggle.textContent = hasDemo ? "Rensa demo" : "Ladda demo";
   }
 
   function matchesFilters(site) {
     const status = getSiteStatus(site);
-    if (activeFilter !== "all" && status !== activeFilter) {
+    const maxSev = getSiteMaxSeverity(site);
+
+    if (activeFilter === "security") {
+      if (status !== "updates" || maxSev < 3) return false;
+    } else if (activeFilter !== "all" && status !== activeFilter) {
       return false;
     }
+
     if (searchQuery) {
       const q = searchQuery.toLowerCase();
       const hay = [
@@ -140,6 +340,51 @@
     return true;
   }
 
+  function priorityRank(site) {
+    const st = getSiteStatus(site);
+    if (st === "updates") {
+      const sev = getSiteMaxSeverity(site);
+      // Higher severity first: 4 -> 0, 3 -> 1, 2 -> 2, 1 -> 3, 0 -> 4
+      return 4 - sev;
+    }
+    if (st === "error") return 5;
+    if (st === "unchecked") return 6;
+    return 7; // ok
+  }
+
+  function sortSites(list) {
+    const copy = [...list];
+    if (activeSort === "name") {
+      copy.sort((a, b) => a.name.localeCompare(b.name, "sv"));
+    } else if (activeSort === "updates") {
+      copy.sort((a, b) => {
+        const diff = getSiteUpdateItems(b).length - getSiteUpdateItems(a).length;
+        if (diff !== 0) return diff;
+        return priorityRank(a) - priorityRank(b) || a.name.localeCompare(b.name, "sv");
+      });
+    } else {
+      // priority: critical -> high -> moderate -> low -> normal update -> error -> unchecked -> ok
+      copy.sort((a, b) => {
+        const pDiff = priorityRank(a) - priorityRank(b);
+        if (pDiff !== 0) return pDiff;
+        const uDiff = getSiteUpdateItems(b).length - getSiteUpdateItems(a).length;
+        if (uDiff !== 0) return uDiff;
+        return a.name.localeCompare(b.name, "sv");
+      });
+    }
+    return copy;
+  }
+
+  function setFilter(filterName) {
+    activeFilter = filterName;
+    document.querySelectorAll(".tab[data-filter]").forEach((t) => {
+      const active = t.dataset.filter === filterName;
+      t.classList.toggle("is-active", active);
+      t.setAttribute("aria-selected", active ? "true" : "false");
+    });
+    render();
+  }
+
   function render() {
     updateSummary();
 
@@ -152,12 +397,12 @@
     elEmptyState.hidden = true;
     elTableWrapper.hidden = false;
 
-    const visible = sites.filter(matchesFilters);
+    const visible = sortSites(sites.filter(matchesFilters));
 
     if (visible.length === 0) {
       elTbody.innerHTML = `
         <tr>
-          <td colspan="5" style="text-align:center;color:var(--muted);padding:2rem;">
+          <td colspan="6" style="text-align:center;color:var(--muted);padding:2rem;">
             Inga sajter matchar valt filter eller sökning.
           </td>
         </tr>`;
@@ -168,54 +413,62 @@
       .map((site) => {
         const check = site.last_check;
         const status = getSiteStatus(site);
+        const maxSev = getSiteMaxSeverity(site);
         const isBusy = checkingAll || checkingIds.has(site.id);
-        const dotClass =
-          status === "ok" ? "is-ok" : status === "updates" ? "is-updates" : status === "error" ? "is-error" : "";
 
-        // Joomla core cell
-        let coreHtml = `<span class="badge badge-muted">Ej kollad</span>`;
-        if (check && check.core) {
+        let rowClass = "row-unchecked";
+        if (status === "updates") rowClass = `row-sev-${maxSev}`;
+        else if (status === "error") rowClass = "row-error";
+        else if (status === "ok") rowClass = "row-ok";
+
+        // Core cell
+        let coreHtml = `<span class="ver-diff is-ok">–</span>`;
+        if (check?.core) {
           const cur = escapeHtml(check.core.current_version || "?");
+          const autoHtml = renderAutoUpdateState(check);
           if (check.core.update_available) {
             const nxt = escapeHtml(check.core.new_version || "?");
-            coreHtml = `<span class="badge badge-warn">Joomla ${cur} → ${nxt}</span>`;
+            const coreSev = normalizeSec(check.core.security_level);
+            coreHtml = `
+              <div class="core-cell">
+                <span class="ver-diff is-update">${cur} → ${nxt}</span>
+                ${coreSev > 0 ? renderSeverityTag(coreSev) : ""}
+                ${autoHtml}
+              </div>`;
           } else {
-            coreHtml = `<span class="badge badge-ok">Joomla ${cur} ✓</span>`;
+            coreHtml = `
+              <div class="core-cell">
+                <span class="ver-diff is-ok">${cur}</span>
+                ${autoHtml}
+              </div>`;
           }
-        } else if (status === "error") {
-          coreHtml = `<span class="badge badge-err">Fel</span>`;
         }
 
-        // Pending updates cell
-        let updatesHtml = `<span class="badge badge-muted">Klicka "Kontrollera"</span>`;
+        // Updates ledger cell
+        let updatesHtml = `<span class="all-clear">Inte kontrollerad ännu</span>`;
         if (status === "error") {
           updatesHtml = `<p class="error-text">${escapeHtml(check?.error || "Kunde inte hämta status.")}</p>`;
         } else if (check) {
-          const items = [];
-          if (check.core?.update_available) {
-            items.push({
-              name: "Joomla-kärnan",
-              ver: `${check.core.current_version} → ${check.core.new_version}`,
-            });
-          }
-          for (const ext of check.extensions || []) {
-            items.push({
-              name: ext.name || ext.element,
-              ver: `${ext.current_version} → ${ext.new_version}`,
-            });
-          }
-
+          const items = getSiteUpdateItems(site);
           if (items.length === 0) {
-            updatesHtml = `<span class="badge badge-ok">Allt uppdaterat ✓</span>`;
+            updatesHtml = `<span class="all-clear">Inga väntande uppdateringar</span>`;
           } else {
-            updatesHtml = `<ul class="update-list">${items
-              .map(
-                (it) => `
-                  <li class="update-item">
-                    <span class="update-item-name">${escapeHtml(it.name)}</span>
-                    <span class="update-item-ver">${escapeHtml(it.ver)}</span>
-                  </li>`
-              )
+            updatesHtml = `<ul class="update-ledger">${items
+              .map((it) => {
+                const isPriority = it.security_level >= 3;
+                const infoAnchor = it.infourl
+                  ? `<a class="info-link" href="${escapeHtml(it.infourl)}" target="_blank" rel="noopener noreferrer">info ↗</a>`
+                  : "";
+                return `
+                  <li class="update-row${isPriority ? " is-priority" : ""}">
+                    <span>${renderSeverityTag(it.security_level)}</span>
+                    <span class="update-name-wrap">
+                      <span class="update-name">${escapeHtml(it.name)}</span>
+                      ${infoAnchor}
+                    </span>
+                    <span class="update-ver">${escapeHtml(it.ver)}</span>
+                  </li>`;
+              })
               .join("")}</ul>`;
           }
 
@@ -224,63 +477,72 @@
           }
         }
 
-        // SSL badge if expiring soon (< 21 days)
-        let sslBadge = "";
+        // SSL warning inline in metadata line
+        let sslHtml = "";
         if (typeof check?.ssl_days_left === "number" && check.ssl_days_left <= 21) {
-          const cls = check.ssl_days_left <= 7 ? "badge-err" : "badge-warn";
-          sslBadge = `<span class="badge ${cls}">SSL: ${check.ssl_days_left} d kvar</span>`;
+          const sslCls = check.ssl_days_left <= 7 ? "ssl-crit" : "ssl-warn";
+          sslHtml = `<span class="${sslCls}">SSL: ${check.ssl_days_left} d kvar</span>`;
         }
 
         const hasCoreUpdate = Boolean(check?.core?.update_available);
-        const extCount = (check?.extensions || []).length;
+        const coreSev = normalizeSec(check?.core?.security_level);
+        const extItems = check?.extensions || [];
+        const extMaxSev = extItems.reduce((m, e) => Math.max(m, normalizeSec(e.security_level)), 0);
+
+        const coreBtnClass = !hasCoreUpdate
+          ? "btn-text"
+          : coreSev >= 4
+            ? "btn-link-critical"
+            : coreSev === 3
+              ? "btn-link-high"
+              : "btn-link-emphasis";
+
+        const extBtnClass =
+          extItems.length === 0
+            ? "btn-text"
+            : extMaxSev >= 4
+              ? "btn-link-critical"
+              : extMaxSev === 3
+                ? "btn-link-high"
+                : "btn-link-emphasis";
 
         const joomlaUpdateHref = escapeHtml(adminUrl(site, "option=com_joomlaupdate"));
         const extUpdateHref = escapeHtml(adminUrl(site, "option=com_installer&view=update"));
         const adminHref = escapeHtml(adminUrl(site));
 
         return `
-          <tr data-site-id="${escapeHtml(site.id)}">
-            <th scope="row">
-              <div class="site-title">
-                <span class="status-dot ${dotClass}" aria-hidden="true"></span>
-                <span>${escapeHtml(site.name)}</span>
-                ${site.demo ? `<span class="badge badge-demo">Demo</span>` : ""}
+          <tr class="${rowClass}" data-site-id="${escapeHtml(site.id)}">
+            <td class="col-severity">${renderRowStatusBadge(site)}</td>
+            <th scope="row" class="col-site">
+              <div class="site-name-row">
+                <span class="site-name">${escapeHtml(site.name)}</span>
+                ${site.demo ? `<span class="demo-tag">[demo]</span>` : ""}
               </div>
               <a class="site-url" href="${escapeHtml(site.url)}" target="_blank" rel="noopener noreferrer">
                 ${escapeHtml(site.url)}
               </a>
               <div class="site-meta">
-                <span>Kollad: ${escapeHtml(formatTime(check?.checked_at))}</span>
-                ${check?.php_version ? `<span>• PHP ${escapeHtml(check.php_version)}</span>` : ""}
-                ${sslBadge}
+                <span>${escapeHtml(formatTime(check?.checked_at))}</span>
+                ${check?.php_version ? `<span>PHP ${escapeHtml(check.php_version)}</span>` : ""}
+                ${sslHtml}
               </div>
             </th>
-            <td>${coreHtml}</td>
-            <td>${updatesHtml}</td>
-            <td>
-              <div class="link-stack">
-                <a class="btn btn-sm ${hasCoreUpdate ? "btn-warn-link" : "btn-ghost"}" href="${joomlaUpdateHref}" target="_blank" rel="noopener noreferrer">
-                  Joomla-uppdatering
-                </a>
-                <a class="btn btn-sm ${extCount > 0 ? "btn-warn-link" : "btn-ghost"}" href="${extUpdateHref}" target="_blank" rel="noopener noreferrer">
-                  Tillägg${extCount > 0 ? ` (${extCount})` : ""}
-                </a>
-                <a class="btn btn-sm btn-ghost" href="${adminHref}" target="_blank" rel="noopener noreferrer">
-                  Admin
-                </a>
+            <td class="col-core">${coreHtml}</td>
+            <td class="col-updates">${updatesHtml}</td>
+            <td class="col-links">
+              <div class="link-group">
+                <a class="btn btn-sm ${coreBtnClass}" href="${joomlaUpdateHref}" target="_blank" rel="noopener noreferrer">Joomla</a>
+                <a class="btn btn-sm ${extBtnClass}" href="${extUpdateHref}" target="_blank" rel="noopener noreferrer">Tillägg${extItems.length > 0 ? ` (${extItems.length})` : ""}</a>
+                <a class="btn btn-sm btn-text" href="${adminHref}" target="_blank" rel="noopener noreferrer">Admin</a>
               </div>
             </td>
-            <td>
-              <div class="action-stack">
+            <td class="col-actions">
+              <div class="action-group">
                 <button type="button" class="btn btn-sm btn-secondary ${isBusy ? "is-spinning" : ""}" data-action="check" data-id="${escapeHtml(site.id)}" ${isBusy ? "disabled" : ""}>
-                  ${isBusy ? "Kollar…" : "Kontrollera"}
+                  ${isBusy ? "Kollar" : "Kolla"}
                 </button>
-                <button type="button" class="btn btn-sm btn-ghost" data-action="edit" data-id="${escapeHtml(site.id)}">
-                  Redigera
-                </button>
-                <button type="button" class="btn btn-sm btn-ghost" data-action="delete" data-id="${escapeHtml(site.id)}">
-                  Ta bort
-                </button>
+                <button type="button" class="btn btn-sm btn-text" data-action="edit" data-id="${escapeHtml(site.id)}">Redigera</button>
+                <button type="button" class="btn btn-sm btn-text" data-action="delete" data-id="${escapeHtml(site.id)}">Ta bort</button>
               </div>
             </td>
           </tr>`;
@@ -303,6 +565,9 @@
   async function loadSites() {
     try {
       const data = await api("/api/sites");
+      if (data.version && elAppVersion) {
+        elAppVersion.textContent = `v${data.version}`;
+      }
       sites = data.sites || [];
       render();
     } catch (err) {
@@ -321,11 +586,14 @@
     try {
       const data = await api("/api/check", { method: "POST" });
       sites = data.sites || [];
-      const withUpdates = sites.filter((s) => getSiteStatus(s) === "updates").length;
-      if (withUpdates > 0) {
-        showBanner(`Kontroll klar: ${withUpdates} av ${sites.length} sajter har väntande uppdateringar.`);
+      const secCount = sites.filter((s) => getSiteStatus(s) === "updates" && getSiteMaxSeverity(s) >= 3).length;
+      const updCount = sites.filter((s) => getSiteStatus(s) === "updates").length;
+      if (secCount > 0) {
+        showBanner(`Kontroll klar: ${secCount} sajt(er) har säkerhetsuppdateringar med hög eller kritisk nivå.`, "error");
+      } else if (updCount > 0) {
+        showBanner(`Kontroll klar: ${updCount} av ${sites.length} sajter har väntande uppdateringar.`);
       } else {
-        showBanner(`Kontroll klar: alla ${sites.length} sajter kontrollerade.`, "ok");
+        showBanner(`Kontroll klar: samtliga ${sites.length} sajter är uppdaterade.`, "ok");
       }
     } catch (err) {
       showBanner(`Kunde inte kontrollera sajterna: ${err.message}`, "error");
@@ -385,7 +653,7 @@
     try {
       const data = await api("/api/demo/load", { method: "POST" });
       sites = data.sites || [];
-      showBanner("Demo-data laddad (6 test-sajter). Du kan klicka Kontrollera, filtrera och testa helt fritt – inga riktiga sajter anropas.", "ok");
+      showBanner("Demo-data laddad (6 test-sajter med kritisk, hög, medel, låg och normal uppdateringsnivå).", "ok");
       render();
     } catch (err) {
       showBanner(`Kunde inte ladda demo-data: ${err.message}`, "error");
@@ -396,7 +664,7 @@
     try {
       const data = await api("/api/demo/clear", { method: "POST" });
       sites = data.sites || [];
-      showBanner("Alla demo-sajter borttagna. Eventuella riktiga sajter ligger kvar.");
+      showBanner("Demo-sajter borttagna. Eventuella riktiga sajter ligger kvar.");
       render();
     } catch (err) {
       showBanner(`Kunde inte rensa demo-data: ${err.message}`, "error");
@@ -405,8 +673,15 @@
 
   // Event bindings
   $("btn-add-site").addEventListener("click", () => openSiteDialog(null));
+  if (btnThemeToggle) {
+    btnThemeToggle.addEventListener("click", toggleTheme);
+  }
   $("btn-empty-add").addEventListener("click", () => openSiteDialog(null));
   $("btn-empty-demo").addEventListener("click", loadDemoData);
+  $("btn-open-guide").addEventListener("click", () => guideDialog.showModal());
+  $("btn-empty-guide").addEventListener("click", () => guideDialog.showModal());
+  $("btn-filter-security").addEventListener("click", () => setFilter("security"));
+
   btnDemoToggle.addEventListener("click", () => {
     if (sites.some((s) => s.demo)) {
       clearDemoData();
@@ -423,7 +698,7 @@
     try {
       const gen = await api("/api/generate-key");
       fieldKey.value = gen.key || "";
-      copyFeedback.textContent = "Ny nyckel skapad – glöm inte att kopiera den till Joomla-pluginen.";
+      copyFeedback.textContent = "Ny nyckel skapad. Kopiera den till Joomla-pluginen.";
     } catch {
       copyFeedback.textContent = "Kunde inte skapa nyckel.";
     }
@@ -434,7 +709,7 @@
     if (!val) return;
     try {
       await navigator.clipboard.writeText(val);
-      copyFeedback.textContent = "Nyckeln kopierad till urklipp!";
+      copyFeedback.textContent = "Nyckeln kopierad till urklipp.";
     } catch {
       fieldKey.select();
       copyFeedback.textContent = "Markera och tryck Ctrl+C för att kopiera nyckeln.";
@@ -462,7 +737,6 @@
       siteDialog.close();
       render();
 
-      // Auto-check newly added site right away
       if (!id && data.site?.id) {
         checkOneSite(data.site.id);
       }
@@ -508,12 +782,13 @@
     }
   });
 
-  document.querySelectorAll(".chip[data-filter]").forEach((chip) => {
-    chip.addEventListener("click", () => {
-      activeFilter = chip.dataset.filter;
-      document.querySelectorAll(".chip[data-filter]").forEach((c) => c.classList.toggle("is-active", c === chip));
-      render();
-    });
+  document.querySelectorAll(".tab[data-filter]").forEach((tab) => {
+    tab.addEventListener("click", () => setFilter(tab.dataset.filter));
+  });
+
+  elSort.addEventListener("change", () => {
+    activeSort = elSort.value;
+    render();
   });
 
   elSearch.addEventListener("input", () => {

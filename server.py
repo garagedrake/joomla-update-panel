@@ -28,9 +28,23 @@ from typing import Any
 
 BASE_DIR = Path(__file__).resolve().parent
 PUBLIC_DIR = BASE_DIR / "public"
+VERSION_FILE = BASE_DIR / "VERSION"
 SITES_FILE = BASE_DIR / "sites.json"
 CACHE_FILE = BASE_DIR / "cache.json"
 PLUGIN_ZIP = BASE_DIR / "plg_ajax_updatepanel.zip"
+
+
+def load_app_version() -> str:
+    try:
+        text = VERSION_FILE.read_text(encoding="utf-8").strip()
+        if text:
+            return text
+    except OSError:
+        pass
+    return "0.1.0"
+
+
+APP_VERSION = load_app_version()
 
 HOST = "127.0.0.1"
 DEFAULT_PORT = int(os.environ.get("UPDATE_PANEL_PORT", "8765"))
@@ -145,9 +159,76 @@ def unwrap_joomla_ajax_payload(raw_json: Any) -> dict[str, Any] | None:
     return None
 
 
+SECURITY_LABELS = {
+    4: "critical",
+    3: "high",
+    2: "moderate",
+    1: "low",
+    0: "none",
+}
+
+
+def normalize_security_level(raw: Any) -> int:
+    if raw is None or raw == "":
+        return 0
+    if isinstance(raw, (int, float)):
+        return max(0, min(4, int(raw)))
+    text = str(raw).strip().lower()
+    if text.isdigit():
+        return max(0, min(4, int(text)))
+    return {"critical": 4, "high": 3, "moderate": 2, "medium": 2, "low": 1}.get(text, 0)
+
+
 def make_demo_sites_and_cache() -> tuple[list[dict[str, Any]], dict[str, Any]]:
     now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
     demo_specs = [
+        (
+            "demo-kusten",
+            "Kustens Snickeri",
+            "https://demo-kustenssnickeri.example.se",
+            {
+                "status": "updates",
+                "http_status": 200,
+                "site_name": "Kustens Snickeri",
+                "php_version": "8.3.14",
+                "plugin_version": APP_VERSION,
+                "warning": None,
+                "core": {
+                    "current_version": "6.0.4",
+                    "update_available": True,
+                    "new_version": "6.1.4",
+                    "infourl": "https://developer.joomla.org/security-centre.html",
+                    "security_level": 4,
+                    "security_label": "critical",
+                },
+                "auto_update": {
+                    "enabled": False,
+                    "state": "disabled",
+                    "register_status": 0,
+                    "updatesource": "default",
+                    "minimum_stability": 4,
+                },
+                "extensions": [
+                    {
+                        "extension_id": 4001,
+                        "name": "OSMap Pro",
+                        "element": "pkg_osmap",
+                        "type": "package",
+                        "folder": "",
+                        "current_version": "5.0.17",
+                        "new_version": "5.1.0",
+                        "infourl": None,
+                        "security_level": 0,
+                        "security_label": "none",
+                    }
+                ],
+                "max_security_level": 4,
+                "max_security_label": "critical",
+                "total_updates": 2,
+                "ssl_days_left": 9,
+                "checked_at": now_iso,
+            },
+        ),
         (
             "demo-nordic",
             "Nordic Café AB",
@@ -157,15 +238,36 @@ def make_demo_sites_and_cache() -> tuple[list[dict[str, Any]], dict[str, Any]]:
                 "http_status": 200,
                 "site_name": "Nordic Café AB",
                 "php_version": "8.4.5",
-                "plugin_version": "0.1.0-dev",
+                "plugin_version": APP_VERSION,
                 "warning": None,
                 "core": {
-                    "current_version": "6.1.0",
+                    "current_version": "6.1.2",
                     "update_available": True,
-                    "new_version": "6.1.2",
+                    "new_version": "6.1.4",
                     "infourl": "https://www.joomla.org/announcements.html",
+                    "security_level": 2,
+                    "security_label": "moderate",
+                },
+                "auto_update": {
+                    "enabled": True,
+                    "state": "pending",
+                    "register_status": 1,
+                    "updatesource": "default",
+                    "minimum_stability": 4,
                 },
                 "extensions": [
+                    {
+                        "extension_id": 1003,
+                        "name": "JCE Editor Pro",
+                        "element": "pkg_jce",
+                        "type": "package",
+                        "folder": "",
+                        "current_version": "2.9.81",
+                        "new_version": "2.9.84",
+                        "infourl": "https://www.joomlacontenteditor.net/news",
+                        "security_level": 3,
+                        "security_label": "high",
+                    },
                     {
                         "extension_id": 1001,
                         "name": "Akeeba Backup Professional",
@@ -175,6 +277,8 @@ def make_demo_sites_and_cache() -> tuple[list[dict[str, Any]], dict[str, Any]]:
                         "current_version": "10.0.1",
                         "new_version": "10.0.3",
                         "infourl": None,
+                        "security_level": 1,
+                        "security_label": "low",
                     },
                     {
                         "extension_id": 1002,
@@ -185,18 +289,12 @@ def make_demo_sites_and_cache() -> tuple[list[dict[str, Any]], dict[str, Any]]:
                         "current_version": "4.5.2",
                         "new_version": "4.5.6",
                         "infourl": None,
-                    },
-                    {
-                        "extension_id": 1003,
-                        "name": "JCE Editor Pro",
-                        "element": "pkg_jce",
-                        "type": "package",
-                        "folder": "",
-                        "current_version": "2.9.81",
-                        "new_version": "2.9.84",
-                        "infourl": None,
+                        "security_level": 0,
+                        "security_label": "none",
                     },
                 ],
+                "max_security_level": 3,
+                "max_security_label": "high",
                 "total_updates": 4,
                 "ssl_days_left": 64,
                 "checked_at": now_iso,
@@ -211,13 +309,22 @@ def make_demo_sites_and_cache() -> tuple[list[dict[str, Any]], dict[str, Any]]:
                 "http_status": 200,
                 "site_name": "Södra Måleri",
                 "php_version": "8.4.5",
-                "plugin_version": "0.1.0-dev",
+                "plugin_version": APP_VERSION,
                 "warning": None,
                 "core": {
-                    "current_version": "6.1.2",
+                    "current_version": "6.1.4",
                     "update_available": False,
                     "new_version": None,
                     "infourl": None,
+                    "security_level": 0,
+                    "security_label": "none",
+                },
+                "auto_update": {
+                    "enabled": True,
+                    "state": "active",
+                    "register_status": 2,
+                    "updatesource": "default",
+                    "minimum_stability": 4,
                 },
                 "extensions": [
                     {
@@ -229,6 +336,8 @@ def make_demo_sites_and_cache() -> tuple[list[dict[str, Any]], dict[str, Any]]:
                         "current_version": "3.3.9",
                         "new_version": "3.3.12",
                         "infourl": None,
+                        "security_level": 2,
+                        "security_label": "moderate",
                     },
                     {
                         "extension_id": 2002,
@@ -239,10 +348,61 @@ def make_demo_sites_and_cache() -> tuple[list[dict[str, Any]], dict[str, Any]]:
                         "current_version": "9.5.0",
                         "new_version": "9.6.1",
                         "infourl": None,
+                        "security_level": 0,
+                        "security_label": "none",
                     },
                 ],
+                "max_security_level": 2,
+                "max_security_label": "moderate",
                 "total_updates": 2,
                 "ssl_days_left": 51,
+                "checked_at": now_iso,
+            },
+        ),
+        (
+            "demo-golf",
+            "Västerviks Golfklubb",
+            "https://demo-vgk.example.se",
+            {
+                "status": "updates",
+                "http_status": 200,
+                "site_name": "Västerviks Golfklubb",
+                "php_version": "8.3.14",
+                "plugin_version": APP_VERSION,
+                "warning": None,
+                "core": {
+                    "current_version": "6.1.4",
+                    "update_available": False,
+                    "new_version": None,
+                    "infourl": None,
+                    "security_level": 0,
+                    "security_label": "none",
+                },
+                "auto_update": {
+                    "enabled": True,
+                    "state": "active",
+                    "register_status": 2,
+                    "updatesource": "default",
+                    "minimum_stability": 4,
+                },
+                "extensions": [
+                    {
+                        "extension_id": 5001,
+                        "name": "JEvents",
+                        "element": "pkg_jevents",
+                        "type": "package",
+                        "folder": "",
+                        "current_version": "3.6.82",
+                        "new_version": "3.6.84",
+                        "infourl": None,
+                        "security_level": 0,
+                        "security_label": "none",
+                    }
+                ],
+                "max_security_level": 0,
+                "max_security_label": "none",
+                "total_updates": 1,
+                "ssl_days_left": 42,
                 "checked_at": now_iso,
             },
         ),
@@ -255,74 +415,28 @@ def make_demo_sites_and_cache() -> tuple[list[dict[str, Any]], dict[str, Any]]:
                 "http_status": 200,
                 "site_name": "Bageri Kronan",
                 "php_version": "8.4.5",
-                "plugin_version": "0.1.0-dev",
+                "plugin_version": APP_VERSION,
                 "warning": None,
                 "core": {
-                    "current_version": "6.1.2",
+                    "current_version": "6.1.4",
                     "update_available": False,
                     "new_version": None,
                     "infourl": None,
+                    "security_level": 0,
+                    "security_label": "none",
+                },
+                "auto_update": {
+                    "enabled": True,
+                    "state": "active",
+                    "register_status": 2,
+                    "updatesource": "default",
+                    "minimum_stability": 4,
                 },
                 "extensions": [],
+                "max_security_level": 0,
+                "max_security_label": "none",
                 "total_updates": 0,
                 "ssl_days_left": 78,
-                "checked_at": now_iso,
-            },
-        ),
-        (
-            "demo-kusten",
-            "Kustens Snickeri",
-            "https://demo-kustenssnickeri.example.se",
-            {
-                "status": "updates",
-                "http_status": 200,
-                "site_name": "Kustens Snickeri",
-                "php_version": "8.3.14",
-                "plugin_version": "0.1.0-dev",
-                "warning": None,
-                "core": {
-                    "current_version": "6.0.4",
-                    "update_available": True,
-                    "new_version": "6.1.2",
-                    "infourl": "https://www.joomla.org/announcements.html",
-                },
-                "extensions": [
-                    {
-                        "extension_id": 4001,
-                        "name": "OSMap Pro",
-                        "element": "pkg_osmap",
-                        "type": "package",
-                        "folder": "",
-                        "current_version": "5.0.17",
-                        "new_version": "5.1.0",
-                        "infourl": None,
-                    }
-                ],
-                "total_updates": 2,
-                "ssl_days_left": 9,
-                "checked_at": now_iso,
-            },
-        ),
-        (
-            "demo-golf",
-            "Västerviks Golfklubb",
-            "https://demo-vgk.example.se",
-            {
-                "status": "ok",
-                "http_status": 200,
-                "site_name": "Västerviks Golfklubb",
-                "php_version": "8.3.14",
-                "plugin_version": "0.1.0-dev",
-                "warning": None,
-                "core": {
-                    "current_version": "6.1.2",
-                    "update_available": False,
-                    "new_version": None,
-                    "infourl": None,
-                },
-                "extensions": [],
-                "total_updates": 0,
-                "ssl_days_left": 42,
                 "checked_at": now_iso,
             },
         ),
@@ -333,7 +447,9 @@ def make_demo_sites_and_cache() -> tuple[list[dict[str, Any]], dict[str, Any]]:
             {
                 "status": "error",
                 "http_status": 403,
-                "error": "Åtkomst nekad (403). Kontrollera att den hemliga nyckeln matchar pluginen i Joomla.",
+                "error": "Åtkomst nekad (403). Kontrollera att den hemliga nyckeln och ev. IP-spärr matchar pluginen i Joomla.",
+                "max_security_level": 0,
+                "max_security_label": "none",
                 "ssl_days_left": 83,
                 "checked_at": now_iso,
             },
@@ -372,7 +488,7 @@ def check_single_site(site: dict[str, Any]) -> dict[str, Any]:
                     "http_status": 200,
                     "site_name": site.get("name", "Demo"),
                     "php_version": "8.4.5",
-                    "plugin_version": "0.1.0-dev",
+                    "plugin_version": APP_VERSION,
                     "core": {
                         "current_version": "6.1.2",
                         "update_available": False,
@@ -402,7 +518,7 @@ def check_single_site(site: dict[str, Any]) -> dict[str, Any]:
     body = urllib.parse.urlencode({"key": key, "refresh": "1"}).encode("utf-8")
 
     headers = {
-        "User-Agent": "JoomlaUpdatePanel/0.1",
+        "User-Agent": f"JoomlaUpdatePanel/{APP_VERSION}",
         "Accept": "application/json",
         "Content-Type": "application/x-www-form-urlencoded; charset=utf-8",
         "X-UpdatePanel-Key": key,
@@ -501,9 +617,38 @@ def check_single_site(site: dict[str, Any]) -> dict[str, Any]:
             "checked_at": now_iso,
         }
 
-    core = payload.get("core") or {}
-    extensions = payload.get("extensions") or []
+    core = dict(payload.get("core") or {})
+    core_sec = normalize_security_level(core.get("security_level", core.get("security", 0)))
+    core["security_level"] = core_sec
+    core["security_label"] = SECURITY_LABELS[core_sec]
+
+    raw_extensions = payload.get("extensions") or []
+    extensions = []
+    max_sec = core_sec if core.get("update_available") else 0
+    for ext in raw_extensions:
+        if not isinstance(ext, dict):
+            continue
+        item = dict(ext)
+        ext_sec = normalize_security_level(item.get("security_level", item.get("security", 0)))
+        item["security_level"] = ext_sec
+        item["security_label"] = SECURITY_LABELS[ext_sec]
+        if ext_sec > max_sec:
+            max_sec = ext_sec
+        extensions.append(item)
+
+    extensions.sort(key=lambda x: (-x["security_level"], str(x.get("name", "")).lower()))
     total_updates = (1 if core.get("update_available") else 0) + len(extensions)
+
+    raw_auto = payload.get("auto_update")
+    auto_update = None
+    if isinstance(raw_auto, dict):
+        auto_update = {
+            "enabled": raw_auto.get("enabled"),
+            "state": str(raw_auto.get("state") or "unknown"),
+            "register_status": raw_auto.get("register_status"),
+            "updatesource": raw_auto.get("updatesource"),
+            "minimum_stability": raw_auto.get("minimum_stability"),
+        }
 
     return {
         "status": "updates" if total_updates > 0 else "ok",
@@ -513,7 +658,10 @@ def check_single_site(site: dict[str, Any]) -> dict[str, Any]:
         "plugin_version": payload.get("plugin_version") or "",
         "warning": payload.get("warning"),
         "core": core,
+        "auto_update": auto_update,
         "extensions": extensions,
+        "max_security_level": max_sec,
+        "max_security_label": SECURITY_LABELS[max_sec],
         "total_updates": total_updates,
         "ssl_days_left": ssl_days,
         "checked_at": now_iso,
@@ -530,7 +678,7 @@ def enrich_sites(sites: list[dict[str, Any]], cache: dict[str, Any]) -> list[dic
 
 
 class PanelHandler(BaseHTTPRequestHandler):
-    server_version = "JoomlaUpdatePanel/0.1"
+    server_version = f"JoomlaUpdatePanel/{APP_VERSION}"
 
     def log_message(self, format: str, *args: Any) -> None:
         # Keep console clean; only print errors if needed
@@ -584,7 +732,7 @@ class PanelHandler(BaseHTTPRequestHandler):
         path = parsed.path
 
         if path == "/api/sites":
-            self._send_json({"sites": enrich_sites(load_sites(), load_cache())})
+            self._send_json({"version": APP_VERSION, "sites": enrich_sites(load_sites(), load_cache())})
             return
 
         if path == "/api/generate-key":

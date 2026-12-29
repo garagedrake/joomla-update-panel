@@ -24,6 +24,7 @@ SEMVER_RE = re.compile(
 
 ROOT = Path(__file__).resolve().parent.parent
 PLUGIN_DIR = ROOT / "plugin"
+VERSION_FILE = ROOT / "VERSION"
 DEFAULT_REPO = "garagedrake/joomla-update-panel"
 ZIP_FILENAME = "plg_ajax_updatepanel.zip"
 
@@ -123,11 +124,15 @@ def render_update_xml(version: str, sha256: str, repo: str) -> str:
     return xml_text
 
 
-def read_manifest_version() -> str:
+def read_default_version() -> str:
+    if VERSION_FILE.is_file():
+        text = VERSION_FILE.read_text(encoding="utf-8").strip()
+        if text:
+            return text
     tree = ET.parse(PLUGIN_DIR / "updatepanel.xml")
     el = tree.getroot().find("version")
     if el is None or not (el.text or "").strip():
-        raise RuntimeError("Saknar <version> i plugin/updatepanel.xml")
+        raise RuntimeError("Saknar version i VERSION och plugin/updatepanel.xml")
     return el.text.strip()
 
 
@@ -160,10 +165,13 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    version = validate_semver(args.version or read_manifest_version())
+    version = validate_semver(args.version or read_default_version())
     out_dir = Path(args.out_dir).resolve()
     out_zip = out_dir / ZIP_FILENAME
     out_xml = out_dir / "update.xml"
+
+    if args.sync_source:
+        VERSION_FILE.write_text(f"{version}\n", encoding="utf-8")
 
     sha256 = build_zip(version, out_zip, sync_source=args.sync_source)
     xml_text = render_update_xml(version, sha256, args.repo)

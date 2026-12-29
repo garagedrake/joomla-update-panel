@@ -6,6 +6,7 @@ namespace UpdatePanel\Plugin\Ajax\UpdatePanel\Extension;
 
 defined('_JEXEC') or die;
 
+use Joomla\CMS\Component\ComponentHelper;
 use Joomla\CMS\Event\Plugin\AjaxEvent;
 use Joomla\CMS\Extension\ExtensionHelper;
 use Joomla\CMS\Plugin\CMSPlugin;
@@ -15,7 +16,8 @@ use Joomla\Database\DatabaseAwareTrait;
 use Joomla\Event\SubscriberInterface;
 
 /**
- * Read-only Joomla 6 AJAX plugin that reports available core and extension updates.
+ * Read-only Joomla 6 AJAX plugin that reports available core and extension updates,
+ * including Joomla 6.1.4+ security severity levels (0-4) when present in #__updates.
  *
  * Endpoint:
  *   POST /index.php?option=com_ajax&plugin=updatepanel&group=ajax&format=json
@@ -25,7 +27,7 @@ final class UpdatePanel extends CMSPlugin implements SubscriberInterface
 {
     use DatabaseAwareTrait;
 
-    private const PLUGIN_VERSION = '0.1.0-dev';
+    private const PLUGIN_VERSION = '0.1.0';
 
     /**
      * @return array<string, string>
@@ -102,24 +104,36 @@ final class UpdatePanel extends CMSPlugin implements SubscriberInterface
             'update_available' => false,
             'new_version' => null,
             'infourl' => null,
+            'security_level' => 0,
+            'security_label' => 'none',
         ];
         $extensionUpdates = [];
+        $maxSecurityLevel = 0;
 
         try {
             $db = $this->getDatabase();
+            $columns = $db->getTableColumns('#__updates', false);
+            $hasSecurityColumn = is_array($columns) && array_key_exists('security', $columns);
+
+            $select = [
+                $db->quoteName('u.update_id'),
+                $db->quoteName('u.extension_id'),
+                $db->quoteName('u.name'),
+                $db->quoteName('u.element'),
+                $db->quoteName('u.type'),
+                $db->quoteName('u.folder'),
+                $db->quoteName('u.version', 'new_version'),
+                $db->quoteName('u.infourl'),
+                $db->quoteName('u.detailsurl'),
+                $db->quoteName('e.manifest_cache'),
+            ];
+
+            if ($hasSecurityColumn) {
+                $select[] = $db->quoteName('u.security');
+            }
+
             $query = $db->getQuery(true)
-                ->select([
-                    $db->quoteName('u.update_id'),
-                    $db->quoteName('u.extension_id'),
-                    $db->quoteName('u.name'),
-                    $db->quoteName('u.element'),
-                    $db->quoteName('u.type'),
-                    $db->quoteName('u.folder'),
-                    $db->quoteName('u.version', 'new_version'),
-                    $db->quoteName('u.infourl'),
-                    $db->quoteName('u.detailsurl'),
-                    $db->quoteName('e.manifest_cache'),
-                ])
+                ->select($select)
                 ->from($db->quoteName('#__updates', 'u'))
                 ->innerJoin(
                     $db->quoteName('#__extensions', 'e')
@@ -139,6 +153,11 @@ final class UpdatePanel extends CMSPlugin implements SubscriberInterface
                     continue;
                 }
 
+                $securityLevel = $hasSecurityColumn
+                    ? $this->normalizeSecurityLevel($row->security ?? null)
+                    : 0;
+                $securityLabel = $this->securityLabelForLevel($securityLevel);
+
                 $isCore = ($row->type === 'file' && $row->element === 'joomla');
 
                 if ($isCore) {
@@ -150,6 +169,11 @@ final class UpdatePanel extends CMSPlugin implements SubscriberInterface
                             $coreUpdate['update_available'] = true;
                             $coreUpdate['new_version'] = $newVersion;
                             $coreUpdate['infourl'] = $row->infourl ?: null;
+                            $coreUpdate['security_level'] = max($coreUpdate['security_level'], $securityLevel);
+                            $coreUpdate['security_label'] = $this->securityLabelForLevel($coreUpdate['security_level']);
+                        } elseif ($securityLevel > $coreUpdate['security_level']) {
+                            $coreUpdate['security_level'] = $securityLevel;
+                            $coreUpdate['security_label'] = $securityLabel;
                         }
                     }
                     continue;
@@ -162,9 +186,14 @@ final class UpdatePanel extends CMSPlugin implements SubscriberInterface
 
                 $extId = (int) $row->extension_id;
                 if (isset($seenExtensions[$extId])) {
+                    $mergedSec = max($seenExtensions[$extId]['security_level'], $securityLevel);
                     if (version_compare($newVersion, $seenExtensions[$extId]['new_version'], '<=')) {
+                        $seenExtensions[$extId]['security_level'] = $mergedSec;
+                        $seenExtensions[$extId]['security_label'] = $this->securityLabelForLevel($mergedSec);
                         continue;
                     }
+                    $securityLevel = $mergedSec;
+                    $securityLabel = $this->securityLabelForLevel($mergedSec);
                 }
 
                 $seenExtensions[$extId] = [
@@ -176,10 +205,29 @@ final class UpdatePanel extends CMSPlugin implements SubscriberInterface
                     'current_version' => $currentExtVersion ?? '?',
                     'new_version' => $newVersion,
                     'infourl' => $row->infourl ?: null,
+                    'security_level' => $securityLevel,
+                    'security_label' => $securityLabel,
                 ];
             }
 
             $extensionUpdates = array_values($seenExtensions);
+            usort(
+                $extensionUpdates,
+                static function (array $a, array $b): int {
+                    $secCmp = $b['security_level'] <=> $a['security_level'];
+                    if ($secCmp !== 0) {
+                        return $secCmp;
+                    }
+                    return strcasecmp($a['name'], $b['name']);
+                }
+            );
+
+            $maxSecurityLevel = $coreUpdate['update_available'] ? $coreUpdate['security_level'] : 0;
+            foreach ($extensionUpdates as $ext) {
+                if ($ext['security_level'] > $maxSecurityLevel) {
+                    $maxSecurityLevel = $ext['security_level'];
+                }
+            }
         } catch (\Throwable $e) {
             $app->setHeader('status', '500', true);
             $event->addResult([
@@ -190,6 +238,8 @@ final class UpdatePanel extends CMSPlugin implements SubscriberInterface
             return;
         }
 
+        $autoUpdate = $this->readAutoUpdateStatus();
+
         $event->addResult([
             'ok' => true,
             'plugin_version' => self::PLUGIN_VERSION,
@@ -198,9 +248,89 @@ final class UpdatePanel extends CMSPlugin implements SubscriberInterface
             'checked_at' => gmdate('c'),
             'warning' => $warning,
             'core' => $coreUpdate,
+            'auto_update' => $autoUpdate,
             'extensions' => $extensionUpdates,
+            'max_security_level' => $maxSecurityLevel,
+            'max_security_label' => $this->securityLabelForLevel($maxSecurityLevel),
             'total_updates' => ($coreUpdate['update_available'] ? 1 : 0) + count($extensionUpdates),
         ]);
+    }
+
+    /**
+     * Read Joomla 6 Automated Core Updates configuration from com_joomlaupdate params (read-only).
+     * Never reads or exposes update_token.
+     *
+     * @return array<string, mixed>
+     */
+    private function readAutoUpdateStatus(): array
+    {
+        try {
+            $params = ComponentHelper::getParams('com_joomlaupdate');
+            $enabled = (int) $params->get('autoupdate', 0) === 1;
+            $updatesource = (string) $params->get('updatesource', 'default');
+            $minStability = (int) $params->get('minimum_stability', Updater::STABILITY_STABLE);
+            $rawStatus = $params->get('autoupdate_status', 0);
+            $registerStatus = is_numeric($rawStatus) ? (int) $rawStatus : 0;
+
+            $eligibleChannel = ($updatesource === 'default' && $minStability === Updater::STABILITY_STABLE);
+
+            if (!$enabled) {
+                $state = 'disabled';
+            } elseif (!$eligibleChannel) {
+                $state = 'blocked';
+            } elseif ($registerStatus === 2) {
+                $state = 'active';
+            } else {
+                $state = 'pending';
+            }
+
+            return [
+                'enabled' => $enabled && $eligibleChannel,
+                'state' => $state,
+                'register_status' => $registerStatus,
+                'updatesource' => $updatesource,
+                'minimum_stability' => $minStability,
+            ];
+        } catch (\Throwable) {
+            return [
+                'enabled' => null,
+                'state' => 'unknown',
+                'register_status' => null,
+                'updatesource' => null,
+                'minimum_stability' => null,
+            ];
+        }
+    }
+
+    private function normalizeSecurityLevel(mixed $raw): int
+    {
+        if ($raw === null || $raw === '') {
+            return 0;
+        }
+
+        if (is_numeric($raw)) {
+            $val = (int) $raw;
+            return max(0, min(4, $val));
+        }
+
+        return match (strtolower(trim((string) $raw))) {
+            'critical' => 4,
+            'high' => 3,
+            'moderate', 'medium' => 2,
+            'low' => 1,
+            default => 0,
+        };
+    }
+
+    private function securityLabelForLevel(int $level): string
+    {
+        return match ($level) {
+            4 => 'critical',
+            3 => 'high',
+            2 => 'moderate',
+            1 => 'low',
+            default => 'none',
+        };
     }
 
     private function extractProvidedKey(): string
