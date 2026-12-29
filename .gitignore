@@ -1,0 +1,19 @@
+# Lokal konfiguration och känsliga nycklar (ALDRIG på GitHub!)
+sites.json
+sites.json.tmp
+cache.json
+cache.json.tmp
+*.local.*
+.env
+.env.*
+
+# Byggda paket (byggs av scripts/build_plugin.py eller GitHub Actions)
+dist/
+plg_ajax_updatepanel.zip
+plg_ajax_rinkupdate.zip
+
+# Python & OS
+__pycache__/
+*.py[cod]
+.DS_Store
+Thumbs.db

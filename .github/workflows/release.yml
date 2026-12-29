@@ -1,0 +1,106 @@
+name: Release Joomla Plugin
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "SemVer-version att släppa (utan v, t.ex. 0.1.0 eller 0.2.0-beta.1)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Resolve and validate SemVer version
+        id: ver
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            RAW_VERSION="${{ inputs.version }}"
+          else
+            RAW_VERSION="${GITHUB_REF_NAME}"
+          fi
+          CLEAN_VERSION="${RAW_VERSION#v}"
+          if ! [[ "$CLEAN_VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Ogiltig SemVer-version: $RAW_VERSION"
+            exit 1
+          fi
+          TAG="v${CLEAN_VERSION}"
+          if [[ "$CLEAN_VERSION" == *"-"* ]]; then
+            IS_PRERELEASE="true"
+          else
+            IS_PRERELEASE="false"
+          fi
+          echo "version=$CLEAN_VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$IS_PRERELEASE" >> "$GITHUB_OUTPUT"
+
+      - name: Build plugin ZIP and update.xml
+        run: |
+          python scripts/build_plugin.py \
+            --version "${{ steps.ver.outputs.version }}" \
+            --repo "${{ github.repository }}" \
+            --out-dir dist
+
+      - name: Verify built artifacts
+        run: |
+          python -c "
+          import hashlib, xml.etree.ElementTree as ET, zipfile
+          from pathlib import Path
+          z = Path('dist/plg_ajax_updatepanel.zip')
+          x = ET.parse('dist/update.xml').getroot()
+          sha_xml = x.find('.//sha256').text.strip()
+          sha_real = hashlib.sha256(z.read_bytes()).hexdigest()
+          assert sha_xml == sha_real, f'SHA mismatch: {sha_xml} != {sha_real}'
+          with zipfile.ZipFile(z) as zf:
+              names = zf.namelist()
+              assert 'updatepanel.xml' in names
+              assert 'services/provider.php' in names
+              assert 'src/Extension/UpdatePanel.php' in names
+              assert all('\\\\' not in n for n in names)
+          print('Verified ZIP and update.xml OK:', sha_real)
+          "
+
+      - name: Create Git tag if triggered via workflow_dispatch
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git rev-parse "${{ steps.ver.outputs.tag }}" >/dev/null 2>&1; then
+            echo "Taggen ${{ steps.ver.outputs.tag }} finns redan!"
+            exit 1
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "${{ steps.ver.outputs.tag }}" -m "Release ${{ steps.ver.outputs.tag }}"
+          git push origin "${{ steps.ver.outputs.tag }}"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          PRERELEASE_FLAG=""
+          if [ "${{ steps.ver.outputs.prerelease }}" = "true" ]; then
+            PRERELEASE_FLAG="--prerelease"
+          fi
+          gh release create "${{ steps.ver.outputs.tag }}" \
+            dist/plg_ajax_updatepanel.zip \
+            dist/update.xml \
+            --title "Joomla Update Panel ${{ steps.ver.outputs.tag }}" \
+            --generate-notes \
+            $PRERELEASE_FLAG

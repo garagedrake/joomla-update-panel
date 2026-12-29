@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<extension type="plugin" group="ajax" method="upgrade">
+    <name>PLG_AJAX_UPDATEPANEL</name>
+    <author>Ludwig Sörmlind (garagedrake)</author>
+    <creationDate>2026-12-29</creationDate>
+    <copyright>Copyright (C) 2026 Ludwig Sörmlind</copyright>
+    <license>GNU General Public License version 2 or later</license>
+    <version>0.1.0-dev</version>
+    <description>PLG_AJAX_UPDATEPANEL_XML_DESCRIPTION</description>
+    <namespace path="src">UpdatePanel\Plugin\Ajax\UpdatePanel</namespace>
+
+    <files>
+        <folder plugin="updatepanel">services</folder>
+        <folder>src</folder>
+        <folder>language</folder>
+    </files>
+
+    <languages folder="language">
+        <language tag="en-GB">en-GB/plg_ajax_updatepanel.ini</language>
+        <language tag="en-GB">en-GB/plg_ajax_updatepanel.sys.ini</language>
+        <language tag="sv-SE">sv-SE/plg_ajax_updatepanel.ini</language>
+        <language tag="sv-SE">sv-SE/plg_ajax_updatepanel.sys.ini</language>
+    </languages>
+
+    <updateservers>
+        <server type="extension" name="Joomla Update Panel">https://github.com/garagedrake/joomla-update-panel/releases/latest/download/update.xml</server>
+    </updateservers>
+
+    <config>
+        <fields name="params">
+            <fieldset name="basic">
+                <field
+                    name="secret_key"
+                    type="text"
+                    label="PLG_AJAX_UPDATEPANEL_SECRET_KEY_LABEL"
+                    description="PLG_AJAX_UPDATEPANEL_SECRET_KEY_DESC"
+                    default=""
+                    filter="raw"
+                    size="48"
+                />
+                <field
+                    name="allowed_ips"
+                    type="textarea"
+                    label="PLG_AJAX_UPDATEPANEL_ALLOWED_IPS_LABEL"
+                    description="PLG_AJAX_UPDATEPANEL_ALLOWED_IPS_DESC"
+                    default=""
+                    rows="4"
+                    cols="40"
+                    filter="string"
+                />
+                <field
+                    name="cache_minutes"
+                    type="number"
+                    label="PLG_AJAX_UPDATEPANEL_CACHE_MINUTES_LABEL"
+                    description="PLG_AJAX_UPDATEPANEL_CACHE_MINUTES_DESC"
+                    default="0"
+                    min="0"
+                    max="1440"
+                />
+            </fieldset>
+        </fields>
+    </config>
+</extension>
