@@ -331,6 +331,8 @@
       const hay = [
         site.name,
         site.url,
+        site.last_check?.core?.current_version || "",
+        site.last_check?.yootheme?.current_version ? `yootheme ${site.last_check.yootheme.current_version}` : "",
         ...(site.last_check?.extensions || []).map((e) => `${e.name} ${e.element}`),
       ]
         .join(" ")
@@ -402,7 +404,7 @@
     if (visible.length === 0) {
       elTbody.innerHTML = `
         <tr>
-          <td colspan="6" style="text-align:center;color:var(--muted);padding:2rem;">
+          <td colspan="7" style="text-align:center;color:var(--muted);padding:2rem;">
             Inga sajter matchar valt filter eller sökning.
           </td>
         </tr>`;
@@ -441,6 +443,36 @@
                 <span class="ver-diff is-ok">${cur}</span>
                 ${autoHtml}
               </div>`;
+          }
+        }
+
+        // YOOtheme cell
+        let yoothemeHtml = `<span class="ver-diff is-ok" title="Ej kontrollerad ännu">–</span>`;
+        if (check && status !== "error") {
+          const yt = check.yootheme;
+          if (yt && yt.installed) {
+            const cur = escapeHtml(yt.current_version || "?");
+            const srcHint = yt.source === "fallback"
+              ? ` title="Läste YOOtheme från sajten (uppdatera pluginen för direkt avläsning från Joomla)"`
+              : "";
+            if (yt.update_available && yt.new_version) {
+              const nxt = escapeHtml(yt.new_version);
+              const ytSev = normalizeSec(yt.security_level);
+              yoothemeHtml = `
+                <div class="core-cell"${srcHint}>
+                  <span class="ver-diff is-update">${cur} → ${nxt}</span>
+                  ${ytSev > 0 ? renderSeverityTag(ytSev) : ""}
+                </div>`;
+            } else {
+              yoothemeHtml = `
+                <div class="core-cell"${srcHint}>
+                  <span class="ver-diff is-ok">${cur}</span>
+                </div>`;
+            }
+          } else if (yt && yt.installed === false) {
+            yoothemeHtml = `<span class="ver-diff is-ok" title="YOOtheme Pro är inte installerat på sajten">–</span>`;
+          } else {
+            yoothemeHtml = `<span class="ver-diff is-ok" title="Kör en ny kontroll för att läsa YOOtheme-version">–</span>`;
           }
         }
 
@@ -528,6 +560,7 @@
               </div>
             </th>
             <td class="col-core">${coreHtml}</td>
+            <td class="col-yootheme">${yoothemeHtml}</td>
             <td class="col-updates">${updatesHtml}</td>
             <td class="col-links">
               <div class="link-group">

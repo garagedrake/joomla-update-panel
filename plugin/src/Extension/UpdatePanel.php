@@ -27,7 +27,7 @@ final class UpdatePanel extends CMSPlugin implements SubscriberInterface
 {
     use DatabaseAwareTrait;
 
-    private const PLUGIN_VERSION = '0.1.0';
+    private const PLUGIN_VERSION = '0.2.0';
 
     /**
      * @return array<string, string>
@@ -239,6 +239,7 @@ final class UpdatePanel extends CMSPlugin implements SubscriberInterface
         }
 
         $autoUpdate = $this->readAutoUpdateStatus();
+        $yootheme = $this->readYoothemeStatus($extensionUpdates);
 
         $event->addResult([
             'ok' => true,
@@ -248,12 +249,109 @@ final class UpdatePanel extends CMSPlugin implements SubscriberInterface
             'checked_at' => gmdate('c'),
             'warning' => $warning,
             'core' => $coreUpdate,
+            'yootheme' => $yootheme,
             'auto_update' => $autoUpdate,
             'extensions' => $extensionUpdates,
             'max_security_level' => $maxSecurityLevel,
             'max_security_label' => $this->securityLabelForLevel($maxSecurityLevel),
             'total_updates' => ($coreUpdate['update_available'] ? 1 : 0) + count($extensionUpdates),
         ]);
+    }
+
+    /**
+     * Read installed YOOtheme Pro version from #__extensions (read-only) with
+     * templateDetails.xml fallback, merged with any pending update from #__updates.
+     *
+     * @param   array<int, array<string, mixed>>  $extensionUpdates
+     *
+     * @return  array<string, mixed>
+     */
+    private function readYoothemeStatus(array $extensionUpdates): array
+    {
+        $installed = false;
+        $currentVersion = null;
+
+        try {
+            $db = $this->getDatabase();
+            $query = $db->getQuery(true)
+                ->select([
+                    $db->quoteName('type'),
+                    $db->quoteName('element'),
+                    $db->quoteName('folder'),
+                    $db->quoteName('manifest_cache'),
+                ])
+                ->from($db->quoteName('#__extensions'))
+                ->where(
+                    '('
+                    . '(' . $db->quoteName('type') . ' = ' . $db->quote('package') . ' AND ' . $db->quoteName('element') . ' = ' . $db->quote('pkg_yootheme') . ')'
+                    . ' OR (' . $db->quoteName('type') . ' = ' . $db->quote('template') . ' AND ' . $db->quoteName('element') . ' = ' . $db->quote('yootheme') . ')'
+                    . ' OR (' . $db->quoteName('type') . ' = ' . $db->quote('plugin') . ' AND ' . $db->quoteName('folder') . ' = ' . $db->quote('system') . ' AND ' . $db->quoteName('element') . ' = ' . $db->quote('yootheme') . ')'
+                    . ')'
+                );
+
+            $db->setQuery($query);
+            $rows = $db->loadObjectList() ?: [];
+
+            $priority = ['package' => 1, 'template' => 2, 'plugin' => 3];
+            usort(
+                $rows,
+                static fn (object $a, object $b): int => ($priority[(string) $a->type] ?? 9) <=> ($priority[(string) $b->type] ?? 9)
+            );
+
+            foreach ($rows as $row) {
+                $installed = true;
+                $ver = $this->extractInstalledVersion((string) ($row->manifest_cache ?? ''));
+                if ($ver !== null && $ver !== '') {
+                    $currentVersion = $ver;
+                    break;
+                }
+            }
+        } catch (\Throwable) {
+            // Fall through to filesystem manifest check
+        }
+
+        if ($currentVersion === null && defined('JPATH_SITE')) {
+            $xmlPath = JPATH_SITE . '/templates/yootheme/templateDetails.xml';
+            if (is_file($xmlPath) && is_readable($xmlPath)) {
+                $installed = true;
+                $xmlText = @file_get_contents($xmlPath);
+                if (is_string($xmlText) && preg_match('/<version>\s*([^<\s]+)\s*<\/version>/i', $xmlText, $m)) {
+                    $currentVersion = trim($m[1]);
+                }
+            }
+        }
+
+        $updateAvailable = false;
+        $newVersion = null;
+        $infourl = null;
+        $securityLevel = 0;
+
+        foreach ($extensionUpdates as $ext) {
+            $el = strtolower((string) ($ext['element'] ?? ''));
+            if ($el === 'pkg_yootheme' || $el === 'yootheme') {
+                $installed = true;
+                if (($currentVersion === null || $currentVersion === '') && !empty($ext['current_version']) && $ext['current_version'] !== '?') {
+                    $currentVersion = (string) $ext['current_version'];
+                }
+                $candNew = (string) ($ext['new_version'] ?? '');
+                if ($candNew !== '' && (!$updateAvailable || version_compare($candNew, (string) $newVersion, '>'))) {
+                    $updateAvailable = true;
+                    $newVersion = $candNew;
+                    $infourl = $ext['infourl'] ?? null;
+                }
+                $securityLevel = max($securityLevel, (int) ($ext['security_level'] ?? 0));
+            }
+        }
+
+        return [
+            'installed' => $installed,
+            'current_version' => $currentVersion,
+            'update_available' => $updateAvailable,
+            'new_version' => $newVersion,
+            'infourl' => $infourl,
+            'security_level' => $securityLevel,
+            'security_label' => $this->securityLabelForLevel($securityLevel),
+        ];
     }
 
     /**

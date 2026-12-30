@@ -5,7 +5,7 @@
     <creationDate>2026-12-29</creationDate>
     <copyright>Copyright (C) 2026 Ludwig Sörmlind</copyright>
     <license>GNU General Public License version 2 or later</license>
-    <version>0.1.0</version>
+    <version>0.2.0</version>
     <description>PLG_AJAX_UPDATEPANEL_XML_DESCRIPTION</description>
     <namespace path="src">UpdatePanel\Plugin\Ajax\UpdatePanel</namespace>
 

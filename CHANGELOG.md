@@ -3,6 +3,14 @@
 Alla väsentliga ändringar i Joomla Update Panel dokumenteras här.
 Projektet följer [Semantic Versioning](https://semver.org/).
 
+## [0.2.0] - 2026-12-30
+
+### Tillagt
+- **YOOtheme Pro-versionsvisning i plugin och panel:**
+  - `plg_ajax_updatepanel` läser installerad YOOtheme Pro-version skrivskyddat ur `#__extensions` (`pkg_yootheme` / `yootheme`, med fallback till `templates/yootheme/templateDetails.xml`) och slår ihop med eventuella väntande uppdateringar och säkerhetsnivåer i fältet `yootheme`.
+  - Lokal server (`server.py`) har inbyggd bakåtkompatibel fallback för sajter som fortfarande kör plugin `v0.1.0` samt uppdaterad demo-data med YOOtheme-versioner.
+  - Ny `YOOtheme`-kolumn direkt bredvid `Joomla` i driftpanelen (med versionsdiff, säkerhetsetikett vid uppdatering, sökstöd på YOOtheme-version och responsiv tabellayout).
+
 ## [0.1.0] - 2026-12-29
 
 Första kompletta Steg 1-releasen av den lokala driftpanelen och den skrivskyddade Joomla 6-pluginen (`plg_ajax_updatepanel`).

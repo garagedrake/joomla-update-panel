@@ -11,6 +11,7 @@ import datetime
 import json
 import mimetypes
 import os
+import re
 import secrets
 import socket
 import ssl
@@ -179,6 +180,78 @@ def normalize_security_level(raw: Any) -> int:
     return {"critical": 4, "high": 3, "moderate": 2, "medium": 2, "low": 1}.get(text, 0)
 
 
+def detect_yootheme_fallback(url: str, extensions: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Fallback YOOtheme Pro version check for sites still running plugin v0.1.0."""
+    installed = False
+    current_version: str | None = None
+    update_available = False
+    new_version: str | None = None
+    infourl: str | None = None
+    security_level = 0
+
+    for ext in extensions:
+        el = str(ext.get("element") or "").strip().lower()
+        if el in ("pkg_yootheme", "yootheme"):
+            installed = True
+            cur = str(ext.get("current_version") or "").strip()
+            if cur and cur != "?":
+                current_version = cur
+            nxt = str(ext.get("new_version") or "").strip()
+            if nxt:
+                update_available = True
+                new_version = nxt
+                infourl = ext.get("infourl") or infourl
+            security_level = max(security_level, normalize_security_level(ext.get("security_level", 0)))
+
+    if not current_version and url:
+        ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        # 1. Try public templateDetails.xml (fast, ~3 KB)
+        try:
+            req = urllib.request.Request(
+                f"{url}/templates/yootheme/templateDetails.xml",
+                headers={"User-Agent": ua},
+            )
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                xml_text = resp.read(30_000).decode("utf-8", errors="ignore")
+                m = re.search(r"<version>\s*([^<\s]+)\s*</version>", xml_text, re.I)
+                if m:
+                    installed = True
+                    current_version = m.group(1).strip()
+        except Exception:
+            pass
+
+        # 2. Fallback: inspect YOOtheme asset query string on homepage (e.g. theme.js?5.0.60)
+        if not current_version:
+            try:
+                req = urllib.request.Request(f"{url}/", headers={"User-Agent": ua})
+                with urllib.request.urlopen(req, timeout=6) as resp:
+                    html_chunk = resp.read(80_000).decode("utf-8", errors="ignore")
+                    m = re.search(
+                        r"/templates/yootheme/[^\"'\s>]+\.(?:js|css)\?(\d+\.\d+\.\d+(?:[-.\w]*)?)",
+                        html_chunk,
+                        re.I,
+                    )
+                    if m:
+                        installed = True
+                        current_version = m.group(1).strip()
+            except Exception:
+                pass
+
+    if not installed and not current_version:
+        return None
+
+    return {
+        "installed": installed,
+        "current_version": current_version,
+        "update_available": update_available,
+        "new_version": new_version,
+        "infourl": infourl,
+        "security_level": security_level,
+        "security_label": SECURITY_LABELS[security_level],
+        "source": "fallback",
+    }
+
+
 def make_demo_sites_and_cache() -> tuple[list[dict[str, Any]], dict[str, Any]]:
     now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
     demo_specs = [
@@ -200,6 +273,16 @@ def make_demo_sites_and_cache() -> tuple[list[dict[str, Any]], dict[str, Any]]:
                     "infourl": "https://developer.joomla.org/security-centre.html",
                     "security_level": 4,
                     "security_label": "critical",
+                },
+                "yootheme": {
+                    "installed": True,
+                    "current_version": "5.0.59",
+                    "update_available": True,
+                    "new_version": "5.0.60",
+                    "infourl": None,
+                    "security_level": 4,
+                    "security_label": "critical",
+                    "source": "plugin",
                 },
                 "auto_update": {
                     "enabled": False,
@@ -247,6 +330,16 @@ def make_demo_sites_and_cache() -> tuple[list[dict[str, Any]], dict[str, Any]]:
                     "infourl": "https://www.joomla.org/announcements.html",
                     "security_level": 2,
                     "security_label": "moderate",
+                },
+                "yootheme": {
+                    "installed": True,
+                    "current_version": "4.5.2",
+                    "update_available": True,
+                    "new_version": "4.5.6",
+                    "infourl": None,
+                    "security_level": 0,
+                    "security_label": "none",
+                    "source": "plugin",
                 },
                 "auto_update": {
                     "enabled": True,
@@ -319,6 +412,16 @@ def make_demo_sites_and_cache() -> tuple[list[dict[str, Any]], dict[str, Any]]:
                     "security_level": 0,
                     "security_label": "none",
                 },
+                "yootheme": {
+                    "installed": True,
+                    "current_version": "5.0.60",
+                    "update_available": False,
+                    "new_version": None,
+                    "infourl": None,
+                    "security_level": 0,
+                    "security_label": "none",
+                    "source": "plugin",
+                },
                 "auto_update": {
                     "enabled": True,
                     "state": "active",
@@ -378,6 +481,16 @@ def make_demo_sites_and_cache() -> tuple[list[dict[str, Any]], dict[str, Any]]:
                     "security_level": 0,
                     "security_label": "none",
                 },
+                "yootheme": {
+                    "installed": False,
+                    "current_version": None,
+                    "update_available": False,
+                    "new_version": None,
+                    "infourl": None,
+                    "security_level": 0,
+                    "security_label": "none",
+                    "source": "plugin",
+                },
                 "auto_update": {
                     "enabled": True,
                     "state": "active",
@@ -424,6 +537,16 @@ def make_demo_sites_and_cache() -> tuple[list[dict[str, Any]], dict[str, Any]]:
                     "infourl": None,
                     "security_level": 0,
                     "security_label": "none",
+                },
+                "yootheme": {
+                    "installed": True,
+                    "current_version": "5.0.60",
+                    "update_available": False,
+                    "new_version": None,
+                    "infourl": None,
+                    "security_level": 0,
+                    "security_label": "none",
+                    "source": "plugin",
                 },
                 "auto_update": {
                     "enabled": True,
@@ -650,6 +773,23 @@ def check_single_site(site: dict[str, Any]) -> dict[str, Any]:
             "minimum_stability": raw_auto.get("minimum_stability"),
         }
 
+    raw_yt = payload.get("yootheme")
+    yootheme: dict[str, Any] | None = None
+    if isinstance(raw_yt, dict):
+        yt_sec = normalize_security_level(raw_yt.get("security_level", 0))
+        yootheme = {
+            "installed": bool(raw_yt.get("installed")),
+            "current_version": raw_yt.get("current_version") or None,
+            "update_available": bool(raw_yt.get("update_available")),
+            "new_version": raw_yt.get("new_version") or None,
+            "infourl": raw_yt.get("infourl") or None,
+            "security_level": yt_sec,
+            "security_label": SECURITY_LABELS[yt_sec],
+            "source": "plugin",
+        }
+    else:
+        yootheme = detect_yootheme_fallback(url, extensions)
+
     return {
         "status": "updates" if total_updates > 0 else "ok",
         "http_status": http_status,
@@ -658,6 +798,7 @@ def check_single_site(site: dict[str, Any]) -> dict[str, Any]:
         "plugin_version": payload.get("plugin_version") or "",
         "warning": payload.get("warning"),
         "core": core,
+        "yootheme": yootheme,
         "auto_update": auto_update,
         "extensions": extensions,
         "max_security_level": max_sec,

@@ -664,9 +664,10 @@ a:focus-visible {
   --label-1: "Nivå";
   --label-2: "Sajt";
   --label-3: "Joomla";
-  --label-4: "Väntande uppdateringar";
-  --label-5: "Direktlänkar";
-  --label-6: "Åtgärder";
+  --label-4: "YOOtheme";
+  --label-5: "Väntande uppdateringar";
+  --label-6: "Direktlänkar";
+  --label-7: "Åtgärder";
 }
 
 .ops-table thead {
@@ -737,9 +738,10 @@ a:focus-visible {
 }
 
 .col-severity { width: 96px; }
-.col-site { min-width: 210px; }
-.col-core { width: 155px; white-space: nowrap; }
-.col-updates { min-width: 310px; }
+.col-site { min-width: 200px; }
+.col-core { width: 145px; white-space: nowrap; }
+.col-yootheme { width: 130px; white-space: nowrap; }
+.col-updates { min-width: 290px; }
 .col-links { width: 195px; }
 .col-actions { width: 165px; }
 
@@ -1029,7 +1031,7 @@ a:focus-visible {
 }
 
 /* Responsive container stacked layout */
-@container (width < 880px) {
+@container (width < 980px) {
   .ops-table,
   .ops-table thead,
   .ops-table tbody,
@@ -1061,6 +1063,7 @@ a:focus-visible {
   .ops-table td:nth-child(4)::before { content: var(--label-4); }
   .ops-table td:nth-child(5)::before { content: var(--label-5); }
   .ops-table td:nth-child(6)::before { content: var(--label-6); }
+  .ops-table td:nth-child(7)::before { content: var(--label-7); }
 
   .ops-table td:nth-child(n+3)::before {
     display: block;
